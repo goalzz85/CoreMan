@@ -303,11 +303,23 @@
 "GET /api/admin/knowledge" = "managers"
 "PUT /api/admin/knowledge/settings" = "managers"
 "GET /api/admin/knowledge/runs" = "managers"
+"GET /api/admin/knowledge/page" = "managers"
+"GET /api/admin/knowledge/pages" = "managers"
+"POST /api/admin/knowledge/pages/{page_id}/visibility" = "managers"
 "GET /api/admin/knowledge/chats" = "managers"
 "POST /api/admin/knowledge/chats/exclude" = "managers"
 "POST /api/admin/knowledge/chats/include" = "managers"
 "GET /api/admin/knowledge/items" = "managers"
 "POST /api/admin/knowledge/items/purge" = "managers"
+"GET /api/admin/knowledge/usage" = "managers"
+"GET /api/admin/knowledge/feedback" = "managers"
+"POST /api/admin/knowledge/feedback/{feedback_id}" = "managers"
+
+[knowledge_browse]  # 管理员打开「全体成员可浏览」之前，后三条对谁都是 403
+"GET /api/knowledge" = "login"
+"GET /api/knowledge/pages" = "login"
+"GET /api/knowledge/page" = "login"
+"POST /api/knowledge/feedback" = "login"
 
 [me_advice]
 "GET /api/me/advice" = "in_person"
@@ -445,6 +457,7 @@
 
 [work_tasks]
 "GET /api/admin/work-tasks" = "login"  # 任务对全公司公开
+"GET /api/admin/work-tasks/asks" = "admin"
 "GET /api/admin/work-tasks/signals" = "login"
 "GET /api/admin/work-tasks/stats" = "login"
 "GET /api/admin/work-tasks/tiers" = "login"

@@ -475,6 +475,8 @@ SOURCES: dict[str, Values] = {
     "kb.item_source": lambda: _check(m.KnowledgeItem, "source_kind"),
     "kb.item_kind": lambda: _check(m.KnowledgeItem, "kind"),
     "kb.item_status": lambda: _check(m.KnowledgeItem, "status"),
+    "kb.page_topic": lambda: _check(m.KnowledgePage, "topic"),
+    "kb.page_visibility": lambda: _check(m.KnowledgePage, "visibility"),
     "kb.run_mode": lambda: _check(m.KnowledgeRun, "mode"),
     "kb.run_status": lambda: _check(m.KnowledgeRun, "status"),
     "kb.lint": lambda: _passed("Problem", 0, wiki, runner),
@@ -482,6 +484,8 @@ SOURCES: dict[str, Values] = {
         _passed("note", 0, activity, chats, runner, sources)
         | {f"group_skipped_{why}" for why in _check(m.KnowledgeChat, "skip_reason") | {"manual"}}
     ),
+    "kb.reader_mode": lambda: _literal(knowledge.SettingsIn, "readers"),
+    "kb.feedback_status": lambda: _check(m.KnowledgeFeedback, "status"),
     "kb.review": lambda: _literal(knowledge.SettingsIn, "review"),
     # 我的飞书、我的企业微信
     "my_feishu.status": lambda: (

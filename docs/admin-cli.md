@@ -881,7 +881,7 @@ coreman tasks attachments-upload T-12 ./报价.pdf      # 上传一个附件
 
 - 执行人可以是 AI 员工（标识、名称或 id）或成员（登录名、邮箱或姓名）；同一个名字两边都有时写 `bot:sales_bot` 或 `user:bob`。
 - `list` 默认不含调度员旁听（shadow）时的记录，加 `--include-shadow` 或 `--status shadow` 查看；`--view needs_me` 是待我处理（要我回答、我手上的、等我验收的），和每天的「等你处理」汇总卡是同一个判断；同一份 GitHub 令牌挡住的几件只算一件，末尾写明是哪几件。
-- `asks` 按 AI 员工和问题类型分，不按答复的人分、不带问题原文；合并、发布、动钱、动正式环境的单独一张表。几条一起问的卡预先选中了推荐项，采纳率偏高；先定了没人改，也可能是没人看。「别处答了」是在群里回话或发文件、AI 员工按那个记为完成的，不算在「已答」里。报告末尾写明这些口径，它不改变任何提问规则。
+- `asks` 按 AI 员工和问题类型分，不按答复的人分、不带问题原文；请人确认讨论结论的卡单独一类；合并、发布、动钱、动正式环境的单独一张表。几条一起问的卡预先选中了推荐项，采纳率偏高；先定了没人改，也可能是没人看。「别处答了」是在群里回话或发文件、AI 员工按那个记为完成的，不算在「已答」里。报告末尾写明这些口径，它不改变任何提问规则。
 - `answer` 默认回答任务当前的问题，选项 key 见 `show` 的「选项」行；问题已经变了会报错，重新 `show` 一下再答。
 - 截止时间不带时区时按本机时区。
 - 完成或取消一件任务时，它下面还没结束的子任务（含孙任务）一并取消；正在执行的先叫停。`complete` 遇到正在执行的子任务会先列出来，确认后加 `--yes`；`cancel` 本来就要 `--yes`。取消的子任务可以 `reopen`。
@@ -922,6 +922,13 @@ AI 委员会与平台管理员能用，与管理台「知识库」页一致，�
 coreman knowledge status                               # 设置、条目计数、最近几次运行、可承接的调度员
 coreman knowledge set [--bot 调度员] [--enable | --disable] [--hour 2] [--timezone Asia/Shanghai] \
   [--quota-7d 60] [--quota-5h 70] [--review daily|weekly|off] [--review-only-me | --no-review-only-me] [--keywords 董事会,并购]
+coreman knowledge set --readers off|selected|all [--reader-bots 标识,标识] [--reader-topics systems,playbooks]   # 哪些 AI 员工能查
+coreman knowledge set --members-can-browse | --no-members-can-browse   # 全体成员能不能在网页上浏览
+coreman knowledge pages [--topic …] [--visibility visible|held|hidden|released] [--search 词或 K-123] [--limit 50]
+coreman knowledge page <页面路径> [--hidden | --released]   # 看一页；隐藏或放开它
+coreman knowledge usage                                # 近 30 天 AI 员工的查询，最常查不到什么
+coreman knowledge feedback [--status open|resolved|dismissed] [--limit 50]
+coreman knowledge handle <反馈编号> [--status resolved|dismissed|open]
 coreman knowledge runs [--limit 20]
 coreman knowledge chats [--state scanning|skipped|manual]
 coreman knowledge exclude <群标识> [--platform feishu|wecom] --yes

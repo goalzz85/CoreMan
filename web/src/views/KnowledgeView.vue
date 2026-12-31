@@ -1,68 +1,47 @@
 <script setup lang="ts">
 import LoadState from '@/components/LoadState.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, reactive, ref, type Ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { knowledge, type KnowledgeChat, type KnowledgeItem, type KnowledgeOverview, type KnowledgeRun, type ReviewMode } from '@/api/knowledge'
-import type { Page } from '@/api/types'
+import { knowledge, type KnowledgeChat, type KnowledgeItem, type KnowledgeOverview, type KnowledgePageRow, type KnowledgeRun, type ReaderMode, type ReviewMode } from '@/api/knowledge'
 import { errorMessage } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
+import { usePagedList } from '@/utils/pagedList'
+import KnowledgeFeedbackTab from '@/views/KnowledgeFeedbackTab.vue'
+import KnowledgePageDrawer from '@/views/KnowledgePageDrawer.vue'
 
 const { t, te } = useI18n()
 const SOURCES = ['rules', 'catalog', 'roster', 'task', 'cron', 'usage', 'group']
 const KINDS = ['system', 'role', 'bot', 'decision', 'process', 'term']
 const STATUSES = ['pending', 'compiled', 'dropped', 'purged']
+const TOPICS = ['company', 'systems', 'roles', 'bots', 'decisions', 'playbooks', 'other']
+const VISIBILITIES = ['visible', 'held', 'hidden', 'released']
 const REVIEWS: ReviewMode[] = ['daily', 'weekly', 'off']
+const READERS: ReaderMode[] = ['off', 'selected', 'all']
 const CHAT_FILTERS = ['scanning', 'skipped', 'manual']
 const RUN_TAGS: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'primary'> = { ok: 'success', needs_review: 'warning', failed: 'danger', skipped: 'info', running: 'primary' }
 
-/** 一个页签里的一张分页表。几张表同在一页，所以页码不写进地址栏。 */
-function useList<T>(fetcher: (query: Record<string, string | number>) => Promise<Page<T>>, filters: Record<string, string>) {
-  const items: Ref<T[]> = ref([])
-  const total = ref(0), page = ref(1), perPage = ref(20), loading = ref(false), error = ref('')
-  let generation = 0
-  async function load() {
-    const request = ++generation
-    loading.value = true
-    error.value = ''
-    try {
-      const chosen = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ''))
-      const res = await fetcher({ page: page.value, per_page: perPage.value, ...chosen })
-      if (request !== generation) return
-      items.value = res.items
-      total.value = res.total
-    } catch (e) {
-      if (request !== generation) return
-      error.value = errorMessage(e)
-      // 总数留着：清零的话分页条会以为只剩一页，自动跳回第 1 页，把失败原因冲掉。
-      items.value = []
-    } finally {
-      if (request === generation) loading.value = false
-    }
-  }
-  function first() { page.value = 1; return load() }
-  function turn(to: number) { page.value = to; return load() }
-  function resize(size: number) { perPage.value = size; return first() }
-  return { items, total, page, perPage, loading, error, load, first, turn, resize }
-}
-
-const tab = ref('settings')
+const tab = ref('pages')
 const overview = ref<KnowledgeOverview | null>(null)
 const loading = ref(true), error = ref(''), saving = ref(false)
-const form = reactive({ bot_key: '', enabled: false, hour: 2, timezone: '', quota_7d: 70, quota_5h: 80, review: 'daily' as ReviewMode, sensitive_keywords: [] as string[] })
+const form = reactive({ bot_key: '', enabled: false, hour: 2, timezone: '', quota_7d: 70, quota_5h: 80, review: 'daily' as ReviewMode, sensitive_keywords: [] as string[], readers: 'off' as ReaderMode, reader_bots: [] as string[], reader_topics: [] as string[], members_can_browse: false })
 
+const pageFilters = reactive({ topic: '', visibility: '', q: '' })
+const openPath = ref('')
 const chatFilters = reactive({ state: '' })
 const itemFilters = reactive({ source_kind: '', kind: '', status: '', q: '' })
-const runs = useList<KnowledgeRun>(knowledge.runs, {})
-const chats = useList<KnowledgeChat>(knowledge.chats, chatFilters)
-const items = useList<KnowledgeItem>(knowledge.items, itemFilters)
-const loaded = new Set<string>(['settings'])
+const pages = usePagedList<KnowledgePageRow>(knowledge.pages, pageFilters)
+const runs = usePagedList<KnowledgeRun>(knowledge.runs, {})
+const chats = usePagedList<KnowledgeChat>(knowledge.chats, chatFilters)
+const items = usePagedList<KnowledgeItem>(knowledge.items, itemFilters)
+const loaded = new Set<string>(['settings', 'pages'])
 
 function fill(data: KnowledgeOverview) {
   overview.value = data
   Object.assign(form, {
     bot_key: data.bot_key ?? '', enabled: data.enabled, hour: data.schedule.hour, timezone: data.schedule.timezone,
     quota_7d: data.quota.seven_day, quota_5h: data.quota.five_hour, review: data.review, sensitive_keywords: [...data.sensitive_keywords],
+    readers: data.readers.mode, reader_bots: [...data.readers.bot_keys], reader_topics: [...data.readers.topics], members_can_browse: data.readers.members_can_browse,
   })
 }
 
@@ -74,6 +53,7 @@ async function load() {
 
 async function refresh() {
   await load()
+  if (tab.value === 'pages') await pages.load()
   if (tab.value === 'runs') await runs.load()
   if (tab.value === 'chats') await chats.load()
   if (tab.value === 'items') await items.load()
@@ -163,7 +143,7 @@ function resetItems() {
   void items.first()
 }
 
-onMounted(load)
+onMounted(() => { void load(); void pages.load() })
 </script>
 
 <template>
@@ -232,6 +212,161 @@ onMounted(load)
         v-model="tab"
         @tab-change="onTab"
       >
+        <el-tab-pane
+          :label="t('knowledge.tabs.pages')"
+          name="pages"
+        >
+          <p class="hint">
+            {{ t('knowledge.pages.hint') }}
+          </p>
+          <el-form
+            :inline="true"
+            @submit.prevent="pages.first"
+          >
+            <el-form-item :label="t('knowledge.pages.topic')">
+              <el-select
+                v-model="pageFilters.topic"
+                clearable
+                style="width: 150px"
+                @change="pages.first"
+              >
+                <el-option
+                  v-for="value in TOPICS"
+                  :key="value"
+                  :label="t(`knowledge.pages.topics.${value}`)"
+                  :value="value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('knowledge.pages.visibility')">
+              <el-select
+                v-model="pageFilters.visibility"
+                clearable
+                style="width: 150px"
+                @change="pages.first"
+              >
+                <el-option
+                  v-for="value in VISIBILITIES"
+                  :key="value"
+                  :label="t(`knowledge.pages.visibilities.${value}`)"
+                  :value="value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('knowledge.items.search')">
+              <el-input
+                v-model="pageFilters.q"
+                clearable
+                :placeholder="t('knowledge.pages.searchHint')"
+                style="width: 240px"
+                data-test="page-search"
+              />
+            </el-form-item>
+            <el-form-item>
+              <el-button
+                type="primary"
+                data-test="page-query"
+                @click="pages.first"
+              >
+                {{ t('knowledge.items.query') }}
+              </el-button>
+            </el-form-item>
+          </el-form>
+          <LoadState
+            :error="pages.error.value"
+            @retry="pages.load"
+          />
+          <el-table
+            v-loading="pages.loading.value"
+            :data="pages.items.value"
+            :empty-text="t('knowledge.pages.empty')"
+            row-key="id"
+          >
+            <el-table-column
+              :label="t('knowledge.pages.name')"
+              min-width="420"
+            >
+              <template #default="{ row }: { row: KnowledgePageRow }">
+                <el-button
+                  link
+                  type="primary"
+                  :data-test="`page-open-${row.id}`"
+                  @click="openPath = row.path"
+                >
+                  {{ row.title }}
+                </el-button>
+                <p class="hint">
+                  {{ row.summary }}
+                </p>
+                <ul
+                  v-if="row.snippets.length"
+                  class="snippets"
+                >
+                  <li
+                    v-for="(text, index) in row.snippets"
+                    :key="index"
+                  >
+                    {{ text }}
+                  </li>
+                </ul>
+              </template>
+            </el-table-column>
+            <el-table-column
+              :label="t('knowledge.pages.topic')"
+              width="120"
+            >
+              <template #default="{ row }: { row: KnowledgePageRow }">
+                {{ label('pages.topics', row.topic) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              :label="t('knowledge.pages.visibility')"
+              width="200"
+            >
+              <template #default="{ row }: { row: KnowledgePageRow }">
+                <el-tag
+                  v-if="row.visibility !== 'visible'"
+                  size="small"
+                  :type="row.visibility === 'held' ? 'warning' : 'info'"
+                >
+                  {{ label('pages.visibilities', row.visibility) }}
+                </el-tag>
+                <p
+                  v-if="row.mentions.length"
+                  class="hint"
+                >
+                  {{ t('knowledge.pages.mentions', { detail: row.mentions.join('、') }) }}
+                </p>
+              </template>
+            </el-table-column>
+            <el-table-column
+              :label="t('knowledge.pages.statements')"
+              width="220"
+            >
+              <template #default="{ row }: { row: KnowledgePageRow }">
+                {{ t('knowledge.pages.counts', { n: row.counts.current, count: row.counts.unconfirmed, value: row.counts.superseded }) }}
+              </template>
+            </el-table-column>
+            <el-table-column
+              :label="t('knowledge.pages.updated')"
+              width="180"
+            >
+              <template #default="{ row }: { row: KnowledgePageRow }">
+                {{ formatDateTime(row.updated_at) }}
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-pagination
+            :total="pages.total.value"
+            :current-page="pages.page.value"
+            :page-size="pages.perPage.value"
+            :page-sizes="[20, 50, 100]"
+            layout="total, prev, pager, next, sizes"
+            @current-change="pages.turn"
+            @size-change="pages.resize"
+          />
+        </el-tab-pane>
+
         <el-tab-pane
           :label="t('knowledge.tabs.settings')"
           name="settings"
@@ -327,6 +462,71 @@ onMounted(load)
               />
               <p class="hint">
                 {{ t('knowledge.settings.keywordsHint') }}
+              </p>
+            </el-form-item>
+            <h4>{{ t('knowledge.readers.title') }}</h4>
+            <p class="hint">
+              {{ t('knowledge.readers.hint') }}
+            </p>
+            <el-form-item :label="t('knowledge.readers.mode')">
+              <el-radio-group
+                v-model="form.readers"
+                data-test="readers"
+              >
+                <el-radio
+                  v-for="mode in READERS"
+                  :key="mode"
+                  :value="mode"
+                >
+                  {{ t(`knowledge.readers.modes.${mode}`) }}
+                </el-radio>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item
+              v-if="form.readers === 'selected'"
+              :label="t('knowledge.readers.bots')"
+            >
+              <el-select
+                v-model="form.reader_bots"
+                multiple
+                filterable
+                data-test="reader-bots"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="bot in overview.reader_candidates"
+                  :key="bot.bot_key"
+                  :label="bot.name"
+                  :value="bot.bot_key"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item
+              v-if="form.readers !== 'off'"
+              :label="t('knowledge.readers.topics')"
+            >
+              <el-select
+                v-model="form.reader_topics"
+                multiple
+                clearable
+                :placeholder="t('knowledge.readers.allTopics')"
+                style="width: 100%"
+              >
+                <el-option
+                  v-for="value in TOPICS"
+                  :key="value"
+                  :label="t(`knowledge.pages.topics.${value}`)"
+                  :value="value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('knowledge.readers.members')">
+              <el-switch
+                v-model="form.members_can_browse"
+                data-test="members-can-browse"
+              />
+              <p class="hint">
+                {{ t('knowledge.readers.membersHint') }}
               </p>
             </el-form-item>
             <el-button
@@ -761,7 +961,19 @@ onMounted(load)
             @size-change="items.resize"
           />
         </el-tab-pane>
+
+        <el-tab-pane
+          :label="t('knowledge.tabs.feedback')"
+          name="feedback"
+          lazy
+        >
+          <KnowledgeFeedbackTab @open="openPath = $event" />
+        </el-tab-pane>
       </el-tabs>
+      <KnowledgePageDrawer
+        v-model="openPath"
+        @changed="pages.load"
+      />
     </template>
   </div>
 </template>
@@ -772,6 +984,7 @@ onMounted(load)
 .settings { max-width: 720px; }
 .row { display: flex; flex-wrap: wrap; gap: 24px; }
 .hint { margin: 4px 0 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
+.snippets { margin: 4px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; }
 .detail { padding: 4px 16px 12px; }
 .detail h4 { margin: 12px 0 4px; font-size: 13px; }
 .detail pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--el-fill-color-light); padding: 8px 12px; border-radius: 4px; }

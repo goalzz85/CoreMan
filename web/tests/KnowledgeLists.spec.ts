@@ -3,7 +3,7 @@ import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/knowledge', () => ({
-  knowledge: { overview: vi.fn(), save: vi.fn(), runs: vi.fn(), chats: vi.fn(), exclude: vi.fn(), include: vi.fn(), items: vi.fn(), purge: vi.fn() },
+  knowledge: { overview: vi.fn(), save: vi.fn(), runs: vi.fn(), chats: vi.fn(), exclude: vi.fn(), include: vi.fn(), items: vi.fn(), purge: vi.fn(), pages: vi.fn(), page: vi.fn(), setHidden: vi.fn() },
 }))
 
 import { knowledge, type KnowledgeChat, type KnowledgeItem, type KnowledgeOverview, type KnowledgeRun } from '@/api/knowledge'
@@ -16,6 +16,7 @@ const t = i18n.global.t
 const overview: KnowledgeOverview = {
   enabled: true, bot_key: 'lead', bot_problem: null, schedule: { hour: 2, timezone: 'Asia/Shanghai' }, quota: { seven_day: 95, five_hour: 80 },
   review: 'daily', sensitive_keywords: [], cold_start: false, purge_pending: false, items: { compiled: 1 }, last_run: null, candidates: [{ bot_key: 'lead', name: 'demo-bot' }],
+  readers: { mode: 'off', bot_keys: [], topics: [], members_can_browse: false }, reader_candidates: [{ bot_key: 'demo-bot', name: 'demo-bot' }],
 }
 const run = (id: number, over: Partial<KnowledgeRun> = {}): KnowledgeRun => ({
   id, mode: 'daily', status: 'ok', provider: 'claude', model: `run-${id}`, batches: 1, failed_batches: 0, extracted: 0, dropped: 0, compiled: 0,
@@ -58,6 +59,7 @@ describe('browsing the knowledge base', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(knowledge.overview).mockResolvedValue(overview)
+    vi.mocked(knowledge.pages).mockResolvedValue({ items: [], total: 0, page: 1, per_page: 20 })
     vi.mocked(knowledge.runs).mockImplementation(paged(run))
     vi.mocked(knowledge.chats).mockImplementation(paged(chat))
     vi.mocked(knowledge.items).mockImplementation(paged(item))

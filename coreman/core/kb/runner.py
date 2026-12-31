@@ -18,7 +18,7 @@ import contextlib
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -31,13 +31,25 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from coreman.core.bots import rules_backup
 from coreman.core.crypto import Cipher
 from coreman.core.db.models import (
+    KNOWLEDGE_TOPICS,
     Bot,
     BusinessSystem,
     KnowledgeChat,
     KnowledgeItem,
     KnowledgeRun,
 )
-from coreman.core.kb import activity, chats, extract, filters, notify, rounds, sources, wiki
+from coreman.core.kb import (
+    access,
+    activity,
+    chats,
+    extract,
+    filters,
+    notify,
+    pages,
+    rounds,
+    sources,
+    wiki,
+)
 from coreman.core.logging import get_logger
 from coreman.core.relay.agent_client import AgentError
 from coreman.core.settings_store import SettingsStore
@@ -138,6 +150,38 @@ def usable(bot: Bot | None) -> str | None:
     return None
 
 
+async def _open_to(
+    factory: async_sessionmaker[AsyncSession],
+    store: SettingsStore,
+    mode: str | None,
+    bot_keys: list[str] | None,
+) -> None:
+    """改哪些 AI 员工能查知识库。"""
+    async with factory() as session:
+        current = await access.policy(session)
+        bot_ids = list(current.bot_ids)
+        if bot_keys is not None:
+            found = {
+                key: str(bot_id)
+                for key, bot_id in (
+                    await session.execute(
+                        select(Bot.bot_key, Bot.id).where(
+                            Bot.bot_key.in_(bot_keys), Bot.kind == "standard"
+                        )
+                    )
+                ).all()
+            }
+            if missing := [key for key in bot_keys if key not in found]:
+                raise KnowledgeError(f"没有标识为 {missing[0]} 的 AI 员工")
+            bot_ids = list(dict.fromkeys(found[key] for key in bot_keys))
+    mode = current.mode if mode is None else mode
+    if mode not in access.READER_MODES:
+        raise KnowledgeError("开放范围只能是 off、selected 或 all")
+    if mode == "selected" and not bot_ids:
+        raise KnowledgeError("先选能查知识库的 AI 员工")
+    await store.set(access.READERS_KEY, {"mode": mode, "bot_ids": bot_ids})
+
+
 async def configure(
     factory: async_sessionmaker[AsyncSession],
     store: SettingsStore,
@@ -150,8 +194,23 @@ async def configure(
     five_hour: int | None = None,
     review: str | None = None,
     keywords: list[str] | None = None,
+    readers: str | None = None,
+    reader_bots: list[str] | None = None,
+    reader_topics: list[str] | None = None,
+    members_can_browse: bool | None = None,
 ) -> None:
-    """改知识库的设置；只改给了值的项。"""
+    """改知识库的设置；只改给了值的项。
+
+    `reader_bots` 是员工标识，换掉整份名单；`reader_topics` 空列表表示全部主题。
+    """
+    if readers is not None or reader_bots is not None:
+        await _open_to(factory, store, readers, reader_bots)
+    if reader_topics is not None:
+        if not set(reader_topics) <= set(KNOWLEDGE_TOPICS):
+            raise KnowledgeError("没有这个主题")
+        await store.set(access.TOPICS_KEY, list(dict.fromkeys(reader_topics)))
+    if members_can_browse is not None:
+        await store.set(access.WEB_KEY, members_can_browse)
     if review is not None:
         if review not in notify.REVIEW_MODES:
             raise KnowledgeError("审阅频率只能是 daily、weekly 或 off")
@@ -624,6 +683,24 @@ async def _cleanup(
     return backend
 
 
+async def _publish(
+    factory: async_sessionmaker[AsyncSession],
+    bot: Bot,
+    backend: rounds.Backend,
+    keywords: Sequence[str],
+    report: dict[str, Any],
+    state: _Run,
+) -> None:
+    """把这一刻的 Wiki 同步进数据库，给管理台浏览。同步不成不算这次运行失败，下一次再来。"""
+    try:
+        async with state.timed("publish"):
+            tree = await wiki.read_tree(backend.relay, bot)
+            report["published"] = await pages.sync(factory, tree, keywords)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("kb_publish_failed", bot_key=bot.bot_key, exc_info=True)
+        report["published"] = {"error": _failure(exc)}
+
+
 async def _stale(
     factory: async_sessionmaker[AsyncSession], tree: Mapping[str, str], now: datetime
 ) -> list[wiki.Problem]:
@@ -895,6 +972,7 @@ async def _finish(
         incomplete=state.incomplete,
     )
     kept = (
+        "published",
         "timings",
         "rechecked",
         "sources",
@@ -1074,6 +1152,7 @@ async def run(
             if state.stopped is None and not state.out_of_time():
                 async with state.timed("tidy"):
                     backend = await _tidy(factory, store, bot, backend, config.quota, state)
+            await _publish(factory, bot, backend, config.keywords, report, state)
     except (rounds.RoundError, AgentError, rules_backup.BackupError) as exc:
         status, error = "failed", _failure(exc)
         state.incomplete = isinstance(exc, wiki.WikiIncomplete)
@@ -1128,6 +1207,7 @@ async def cleanup(
                 now.astimezone(config.zone).date().isoformat(),
                 state,
             )
+            await _publish(factory, bot, backend, config.keywords, report, state)
     except (rounds.RoundError, AgentError, rules_backup.BackupError) as exc:
         status, error = "failed", _failure(exc)
         state.incomplete = isinstance(exc, wiki.WikiIncomplete)
@@ -1288,6 +1368,20 @@ async def status(factory: async_sessionmaker[AsyncSession], store: SettingsStore
     config = await load_config(store)
     async with factory() as session:
         bot = await session.get(Bot, config.bot_id) if config.bot_id else None
+        policy = await access.policy(session)
+        reader_bots = (
+            await session.execute(
+                select(Bot.bot_key)
+                .where(Bot.id.in_([uuid.UUID(item) for item in policy.bot_ids]))
+                .order_by(Bot.bot_key)
+            )
+        ).scalars()
+        readers = {
+            "mode": policy.mode,
+            "bot_keys": list(reader_bots),
+            "topics": list(policy.topics),
+            "members_can_browse": policy.web,
+        }
         counts: dict[str, int] = {}
         for name, count in (
             await session.execute(
@@ -1323,6 +1417,7 @@ async def status(factory: async_sessionmaker[AsyncSession], store: SettingsStore
         "quota": config.quota,
         "review": config.review,
         "sensitive_keywords": list(config.keywords),
+        "readers": readers,
         "cold_start": config.cold_start,
         "purge_pending": await store.get(PURGE_KEY) in (True, PURGE_RETRY),
         "items": counts,

@@ -389,6 +389,14 @@
    "labels": ["knowledge.items.statuses.{}"],
    "values": ["compiled", "dropped", "pending", "purged"]
   },
+  "kb.page_topic": {
+   "labels": ["knowledge.pages.topics.{}"],
+   "values": ["bots", "company", "decisions", "other", "playbooks", "roles", "systems"]
+  },
+  "kb.page_visibility": {
+   "labels": ["knowledge.pages.visibilities.{}"],
+   "values": ["held", "hidden", "released", "visible"]
+  },
   "kb.run_mode": {
    "labels": ["knowledge.runs.modes.{}"],
    "values": ["cold_start", "daily", "purge"]
@@ -404,6 +412,14 @@
   "kb.note": {
    "labels": ["knowledge.runs.noteKinds.{}"],
    "values": ["cron_skipped_chat", "cron_skipped_personal", "group_days_thin", "group_needs_node_upgrade", "group_skipped_external", "group_skipped_manual", "group_skipped_sensitive_name", "group_skipped_solo", "group_skipped_unknown", "rules_inactive", "rules_truncated", "rules_unreadable", "tasks_skipped"]
+  },
+  "kb.reader_mode": {
+   "labels": ["knowledge.readers.modes.{}"],
+   "values": ["all", "off", "selected"]
+  },
+  "kb.feedback_status": {
+   "labels": ["knowledge.feedback.statuses.{}", "knowledge.feedback.actions.{}"],
+   "values": ["dismissed", "open", "resolved"]
   },
   "kb.review": {
    "labels": ["knowledge.settings.reviewModes.{}"],
