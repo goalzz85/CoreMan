@@ -1,5 +1,16 @@
 [
   {
+    "date": "2027-01-01",
+    "title": "每日补丁版本",
+    "items": [
+      {
+        "type": "improved",
+        "area": "platform",
+        "text": "当天没有 PR 合入 main，按计划发布每日补丁版本。"
+      }
+    ]
+  },
+  {
     "date": "2026-12-31",
     "title": "每日补丁版本",
     "items": [
